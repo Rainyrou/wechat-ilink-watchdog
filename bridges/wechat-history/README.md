@@ -16,6 +16,8 @@
 | `gateway.test.cjs` | 使用合成数据测试鉴权、转发和参数提示 |
 | `initialize.ps1` | 创建仅当前 Windows 用户和 SYSTEM 可读写的状态目录 |
 | `start.ps1` / `stop.ps1` | 隐藏启动、停止本代码目录的桥进程 |
+| `enable-autostart.ps1` / `disable-autostart.ps1` | 为当前 Windows 用户启用或关闭登录自启动 |
+| `autostart.ps1` | 从私有配置恢复启动环境，失败短暂重试，并核对鉴权健康状态 |
 | `prepare.cjs` / `build-local.py` | 调用已有读取器准备或重建本桥快照 |
 | `refresh.ps1` | 停止本桥、更新快照、重新启动 |
 | `copy-token.ps1` | 将 token 复制到剪贴板，不打印值 |
@@ -79,7 +81,13 @@ python -I -B .\verify.py --base 'https://YOUR-PC.YOUR-TAILNET.ts.net'
 
 ## 启停与限制
 
-`start.ps1` 启动，`stop.ps1` 停止。电脑需开机且不休眠。没有注册 Windows 服务、开机任务或自动同步。
+`start.ps1` 启动，`stop.ps1` 停止。电脑需开机且不休眠。可选的 `enable-autostart.ps1` 会创建当前用户的登录启动项和桌面恢复快捷方式；默认不注册 Windows 服务或自动同步任务。
+
+```powershell
+& $ps -NoProfile -ExecutionPolicy Bypass -File .\enable-autostart.ps1
+```
+
+若当前可用的桥还在原代码目录，可加 `-BridgeDirectory 'C:\path\to\existing-bridge'`，不必立即迁移。下次登录 Windows 后自动启动；锁屏前尚未登录、电脑关机或休眠期间不能查询。桌面 `Start WeChat History Bridge` 用于手动恢复，不需要重录 token。关闭自启动使用 `disable-autostart.ps1`，加 `-RemoveDesktopShortcut` 同时移除桌面入口。
 
 当前查询的是明文 SQLite 快照，覆盖本机保存且已有凭据可读取的记录，不代表手机未同步或已丢失的历史。源库之间不是同一原子事务快照；非文本消息主要显示类型和已有文字。
 
@@ -91,7 +99,7 @@ python -I -B .\verify.py --base 'https://YOUR-PC.YOUR-TAILNET.ts.net'
 & 'C:\Program Files\Tailscale\tailscale.exe' serve --https=443 off
 ```
 
-如需退出网络再执行 `tailscale down`。本桥没有防火墙放行规则或开机任务；停止后可手动移除本模块与专用状态目录，保留原读取器与微信源数据。完整迁移和卸载流程见操作手册。
+如需退出网络再执行 `tailscale down`。如果启用了登录启动项，卸载前先执行 `disable-autostart.ps1 -RemoveDesktopShortcut`。本桥没有防火墙放行规则；停止后可手动移除本模块与专用状态目录，保留原读取器与微信源数据。完整迁移和卸载流程见操作手册。
 
 ## 参考
 
