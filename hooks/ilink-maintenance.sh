@@ -11,12 +11,10 @@ if [ $((NOW-LAST)) -ge 900 ]; then
   echo "$NOW" > "$STATE/ilink-watchdog-last"
   OUT=$(ILINK_DATA_DIR=$HOME/wechat-data ILINK_HOOK_STATE_DIR=$HOME/wechat-state $HOME/wechat-bridge/.venv/bin/python $HOME/wechat-bridge/ilink.py watchdog 2>&1) || true
   case "$OUT" in
-    WATCHDOG_OK*|WATCHDOG_RECOVERED*|WATCHDOG_DISABLED|"") ;;
+    WATCHDOG_OK*|"") ;;
     *) wake "bridge_unhealthy" "{\"detail\":\"watchdog reported a problem\"}"; exit 0 ;;
   esac
 fi
-# due reminders: push pending/snoozed reminders whose time has come
-python3 "$HOME/workspace/scripts/wechat_reminders.py" due >/dev/null 2>&1 || true
 # pending unclaimed > 120s
 if [ -f "$HOME/wechat-state/ilink-pending.json" ]; then
   AGE=$((NOW - $(stat -c %Y "$HOME/wechat-state/ilink-pending.json")))

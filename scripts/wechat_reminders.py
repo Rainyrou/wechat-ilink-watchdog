@@ -1,14 +1,28 @@
 #!/usr/bin/env python3
-"""Reminder state: add/list/ack/snooze/cancel/due.
+"""Reminder state: add/list/ack/snooze/cancel/due/delivered/valid/evicted.
 
-- add "text" [due_iso]  : due_iso like 2026-12-30T09:00:00+08:00 (optional;
-                          without it the reminder is just recorded)
+- add "text" [due_iso]  : due_iso like 2026-12-30T09:00:00+08:00.
+                          Time-bound text (明天/9点/10分钟后...) WITHOUT
+                          due_iso is refused (ERROR_DUE_REQUIRED, exit 2,
+                          nothing recorded) -- never confirm a timed
+                          reminder that will never fire. Plain text
+                          without due is recorded only, WARN_NOT_SCHEDULED.
 - due                   : push every pending/snoozed reminder whose due
-                          time has passed (called by ilink-maintenance.sh
-                          every poll). Delivery uses a stable key per
-                          due-instance, so re-runs never duplicate.
+                          time has passed (called by ilink-maintenance.sh).
+                          Stable key per due-instance, re-runs never dup.
+- delivered <key>       : queued push landed -> pending (awaiting ack).
+                          Also matches the race where flush lands before
+                          due() saved 'queued' (same id + due epoch).
+- valid <key>           : exit 0 iff that delivery is still wanted
+                          (queued, or due-instance not yet superseded).
+                          Flush checks this before sending, so an acked/
+                          snoozed/cancelled reminder never re-pushes.
+- evicted <key>         : queued push dropped by queue trim/expiry ->
+                          back to snoozed due now, re-pushed next due run.
 States: pending (recorded / delivered, awaiting ack), snoozed (waiting
 for due), queued (push sitting in the brief queue), done, cancelled.
+Lock order: reminder lock is never held while calling the brief queue;
+state is saved first, queued pushes are cancelled after unlocking.
 """
 import fcntl, json, os, re, secrets, subprocess, sys, datetime
 
@@ -17,6 +31,9 @@ F = os.environ.get('WECHAT_REMINDERS_FILE',
                    os.path.expanduser('~/hooks/state/wechat-reminders.jsonl'))
 BRIEF = os.environ.get('WECHAT_BRIEF_SCRIPT',
                        os.path.expanduser('~/workspace/scripts/send_wechat_brief.sh'))
+TIME_BOUND = re.compile(
+    r'明天|今晚|后天|今天|今早|明早|点|分钟后|小时后|天后|下周|周[一二三四五六日天]'
+    r'|\d{1,2}:\d{2}|\d{1,2}月\d{1,2}[日号]')
 
 
 def now():
@@ -63,23 +80,59 @@ def delivery_key(r):
     return f"reminder-{r['id']}-{epoch}"
 
 
+def key_parts(key):
+    """reminder-<id>-<epoch> -> (id, epoch) or (None, None)."""
+    if not key.startswith('reminder-'):
+        return None, None
+    rid, _, epoch = key[len('reminder-'):].rpartition('-')
+    try:
+        return rid, int(epoch)
+    except ValueError:
+        return None, None
+
+
+def matches_delivery(r, key):
+    """True if row r is the live owner of delivery key: explicitly
+    queued with it, or still on the same due-instance (flush won the
+    race against due() saving 'queued'). Done/cancelled never match."""
+    if r['state'] in ('done', 'cancelled'):
+        return False
+    if r.get('delivery_key') == key:
+        return r['state'] in ('queued', 'pending', 'snoozed')
+    rid, epoch = key_parts(key)
+    return (rid == r['id'] and r['state'] in ('pending', 'snoozed')
+            and r.get('due')
+            and int(parse_due(r['due']).timestamp()) == epoch)
+
+
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else 'list'
     n = now()
 
     if cmd == 'add':
-        due = parse_due(sys.argv[3]).isoformat() if len(sys.argv) > 3 else None
+        text = sys.argv[2]
+        if len(sys.argv) > 3:
+            try:
+                due = parse_due(sys.argv[3]).isoformat()
+            except ValueError:
+                print('ERROR_BAD_DUE', sys.argv[3])
+                sys.exit(2)
+        elif TIME_BOUND.search(text):
+            # Refuse: recording this would let the caller confirm a
+            # timed reminder that never fires.
+            print('ERROR_DUE_REQUIRED', text)
+            sys.exit(2)
+        else:
+            due = None
         rid = f"r{int(n.timestamp() * 1000)}-{secrets.token_hex(3)}"
         with locked():
             rows = load()
-            rows.append({'id': rid, 'text': sys.argv[2], 'state': 'pending',
+            rows.append({'id': rid, 'text': text, 'state': 'pending',
                          'ts': n.isoformat(), 'due': due})
             save(rows)
         print(rid, due or '')
-        if not due and re.search(r'明天|今晚|后天|点|分钟后|小时后|\d{1,2}:\d{2}', sys.argv[2]):
-            # Text sounds time-bound but no due was passed: say so loudly
-            # instead of silently recording a reminder that never pushes.
-            print('WARN_DUE_MISSING', rid)
+        if not due:
+            print('WARN_NOT_SCHEDULED', rid)
         return
 
     if cmd == 'list':
@@ -99,20 +152,29 @@ def main():
             for r in rows:
                 if r['id'] != rid:
                     continue
+                # Any queued push for the old due-instance is void,
+                # whichever way the reminder moves.
+                if r.get('delivery_key'):
+                    cancel_keys.append(r['delivery_key'])
+                elif r.get('due'):
+                    # due() may have queued this instance without
+                    # having saved delivery_key yet.
+                    cancel_keys.append(delivery_key(r))
+                r.pop('delivery_key', None)
                 if cmd == 'ack':
                     r['state'] = 'done'; r['due'] = None
                 elif cmd == 'cancel':
-                    if r.get('delivery_key'):
-                        cancel_keys.append(r['delivery_key'])
                     r['state'] = 'cancelled'; r['due'] = None
                 else:
                     mins = int(sys.argv[3]) if len(sys.argv) > 3 else 10
                     r['state'] = 'snoozed'
                     r['due'] = (n + datetime.timedelta(minutes=mins)).isoformat()
-                    r.pop('delivery_key', None)
                 print(r['id'], r['state'], r.get('due') or '')
             save(rows)
-        for k in cancel_keys:  # drop any queued push for this reminder
+        # After unlocking (lock order): drop queued pushes. Even if a
+        # cancel misses a flush already in flight, flush's valid-check
+        # sees the saved state and drops the stale delivery.
+        for k in cancel_keys:
             subprocess.run(['bash', BRIEF, '--cancel', k],
                            capture_output=True, text=True)
         return
@@ -140,7 +202,8 @@ def main():
                 rows = load()
                 for r in rows:
                     # Apply only if nobody acked/cancelled/snoozed it
-                    # while the send was in flight.
+                    # while the send was in flight, and delivered()
+                    # has not already closed this due-instance.
                     if (r['id'] == snap['id'] and r['state'] == snap['state']
                             and r.get('due') == snap.get('due')):
                         r['state'] = new_state
@@ -153,19 +216,41 @@ def main():
 
     if cmd == 'delivered':
         # Called by send_wechat_brief.sh --flush after a queued reminder
-        # push actually lands: queued -> pending (delivered, awaiting ack).
+        # push actually lands: -> pending (delivered, awaiting ack).
+        key = sys.argv[2]
+        with locked():
+            rows = load()
+            for r in rows:
+                if matches_delivery(r, key):
+                    r['state'] = 'pending'; r['due'] = None
+                    r['delivery_key'] = key
+                    print('delivered', r['id'], key)
+            save(rows)
+        return
+
+    if cmd == 'valid':
+        key = sys.argv[2]
+        ok = any(matches_delivery(r, key) for r in load())
+        print('VALID' if ok else 'INVALID', key)
+        sys.exit(0 if ok else 1)
+
+    if cmd == 'evicted':
+        # Queued push was trimmed/expired out of the brief queue:
+        # reschedule for immediate re-push instead of stranding 'queued'.
         key = sys.argv[2]
         with locked():
             rows = load()
             for r in rows:
                 if r.get('delivery_key') == key and r['state'] == 'queued':
-                    r['state'] = 'pending'; r['due'] = None
-                    print('delivered', r['id'], key)
+                    r['state'] = 'snoozed'
+                    r['due'] = n.isoformat()
+                    r.pop('delivery_key', None)
+                    print('evicted', r['id'], key)
             save(rows)
         return
 
-    print('usage: add "text" [due_iso] | list | ack|cancel|snooze [id] [mins] | due',
-          file=sys.stderr)
+    print('usage: add "text" [due_iso] | list | ack|cancel|snooze [id] [mins]'
+          ' | due | delivered|valid|evicted <key>', file=sys.stderr)
     sys.exit(2)
 
 
