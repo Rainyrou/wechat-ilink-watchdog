@@ -1,0 +1,31 @@
+# Credentials and local configuration
+.env
+.env.*
+!.env.example
+*.secret
+*.local
+*.local.json
+credentials*.json
+secrets*.json
+
+# Runtime state and WeChat data must stay on the user's devices
+**/private/
+**/state/
+**/snapshots/
+**/decrypted/
+**/media-cache/
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.log
+runtime.json
+verification*.json
+
+# Dependencies and generated Python files
+node_modules/
+__pycache__/
+*.py[cod]
+.venv/

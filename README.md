@@ -16,6 +16,25 @@ connected to WeChat over Tencent's official iLink protocol.
 No credentials included. Paths assume `~/wechat-bridge`, `~/wechat-data`,
 `~/wechat-state`, `~/hooks/state`.
 
+## Local chat-history access
+
+[`bridges/wechat-history/`](bridges/wechat-history/) adds a Windows-side
+history-query bridge for Muse. It reuses an existing local archive reader,
+adds token authentication, and exposes the service over Tailscale Serve HTTPS.
+It supports conversations, recent messages, keyword search, date ranges and
+message context for locally archived private and group chats.
+
+| Component | Runs on | Purpose |
+| --- | --- | --- |
+| `hooks/`, `scripts/` | Muse/Linux | iLink watchdog, maintenance and push tooling |
+| `bridges/wechat-history/` | Windows with existing archive tools | Main-account chat-history queries over Tailscale |
+
+The two components deploy independently. The history bridge's reader remains
+an external local dependency, matching this repository's glue-layer approach.
+See its README for configuration, token setup, verification, refresh and
+shutdown. Database copies, tokens, machine addresses and deployment reports
+are not included in this repository.
+
 ## Dependency: upstream bridge (separate project)
 
 This repo is only the glue layer (watchdog, maintenance, push queue,

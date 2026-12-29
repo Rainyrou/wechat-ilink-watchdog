@@ -1,0 +1,42 @@
+name: WeChat history bridge checks
+
+on:
+  push:
+    paths:
+      - 'bridges/wechat-history/**'
+      - '.github/workflows/wechat-history.yml'
+  pull_request:
+    paths:
+      - 'bridges/wechat-history/**'
+      - '.github/workflows/wechat-history.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: bridges/wechat-history
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - name: Gateway tests with synthetic data
+        run: npm test
+      - name: Parse Python helpers without importing them
+        run: python -c "import ast,pathlib; [ast.parse(p.read_text(encoding='utf-8'),filename=str(p)) for p in pathlib.Path('.').glob('*.py')]"
+      - name: Parse PowerShell helpers without running them
+        shell: pwsh
+        run: |
+          foreach ($file in Get-ChildItem -Filter '*.ps1') {
+            $tokens = $null
+            $parseErrors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$parseErrors) | Out-Null
+            if ($parseErrors.Count) { throw "PowerShell syntax error: $($file.Name)" }
+          }
