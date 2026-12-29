@@ -27,4 +27,10 @@ if ta is not None and ta>24: print("state: push window likely expired -> send an
 elif used>=9: print("state: quota near limit -> non-alert pushes queue, alerts still send")
 elif q>0: print("state: queued pushes waiting -> they flush after your next reply")
 else: print("state: healthy, nothing waiting")
+try:
+    import json as _j
+    _r=[_j.loads(l) for l in open('/home/hatch/hooks/state/wechat-reminders.jsonl') if l.strip()]
+    _p=[r for r in _r if r['state'] in ('pending','snoozed')]
+    print(f"reminders waiting: {len(_p)}"+(''.join(f"\n- {r['id']} {r['state']} {r['text']}" for r in _p)))
+except Exception: print("reminders waiting: 0")
 PY

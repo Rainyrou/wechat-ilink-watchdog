@@ -5,13 +5,26 @@
 #        send_wechat_brief.sh --flush   (deliver queued pushes, fresh token)
 set -uo pipefail
 QUEUE=$HOME/hooks/state/wechat-push-queue.jsonl
-exec 9>"$HOME/hooks/state/wechat-push-queue.lock"; flock 9
+if [ -z "${WECHAT_QUEUE_LOCKED:-}" ]; then exec 9>"$HOME/hooks/state/wechat-push-queue.lock"; flock 9; export WECHAT_QUEUE_LOCKED=1; fi
 mkdir -p "$(dirname "$QUEUE")"
 OWNER=$(python3 -c "import json;print(json.load(open('/home/hatch/wechat-data/owner.json'))['owner_ids'][0])")
 send_one() { # key, text-file
   ILINK_DATA_DIR=$HOME/wechat-data $HOME/wechat-bridge/.venv/bin/python \
     $HOME/wechat-bridge/ilink.py proactive "$OWNER" - --key "$1" < "$2"
 }
+
+if [ "${1:-}" = "--list" ]; then [ -s "$QUEUE" ] && cat "$QUEUE" || echo QUEUE_EMPTY; exit 0; fi
+if [ "${1:-}" = "--cancel" ]; then
+  python3 - "$QUEUE" "${2:?key required}" <<'PYEOF'
+import json,sys,os
+q,key=sys.argv[1:3]
+rows=[json.loads(l) for l in open(q) if l.strip()] if os.path.exists(q) else []
+left=[r for r in rows if r['key']!=key]
+t=q+'.tmp'; open(t,'w').write(''.join(json.dumps(r,ensure_ascii=False)+'\n' for r in left)); os.replace(t,q)
+print('CANCELLED',key,'removed',len(rows)-len(left))
+PYEOF
+  exit 0
+fi
 if [ "${1:-}" = "--flush" ]; then
   [ -s "$QUEUE" ] || { echo QUEUE_EMPTY; exit 0; }
   python3 - "$QUEUE" <<'PY'
