@@ -6,8 +6,8 @@ now=datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8)))
 def age(p):
     try: return (now.timestamp()-os.path.getmtime(p))/3600
     except Exception: return None
-ta=age('/home/hatch/wechat-data/contacts.json')
-since=os.path.getmtime('/home/hatch/wechat-data/contacts.json') if ta is not None else 0
+ta=age('/home/hatch/hooks/state/wechat-last-inbound')
+since=os.path.getmtime('/home/hatch/hooks/state/wechat-last-inbound') if ta is not None else 0
 used=0
 try:
     used=sum(1 for l in open('/home/hatch/wechat-data/send_audit.jsonl')
@@ -23,4 +23,8 @@ print(f"health: {h[-1] if h else 'unknown'}")
 print(f"token age: {ta:.1f}h since your last WeChat message" if ta is not None else "token age: unknown")
 print(f"outbound this cycle: {used} (community quota ~10, guard queues non-alerts at 9)")
 print(f"queued pushes: {q}")
+if ta is not None and ta>24: print("state: push window likely expired -> send any WeChat message to refresh")
+elif used>=9: print("state: quota near limit -> non-alert pushes queue, alerts still send")
+elif q>0: print("state: queued pushes waiting -> they flush after your next reply")
+else: print("state: healthy, nothing waiting")
 PY

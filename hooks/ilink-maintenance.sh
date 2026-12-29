@@ -11,7 +11,8 @@ if [ $((NOW-LAST)) -ge 900 ]; then
   echo "$NOW" > "$STATE/ilink-watchdog-last"
   OUT=$(ILINK_DATA_DIR=$HOME/wechat-data ILINK_HOOK_STATE_DIR=$HOME/wechat-state $HOME/wechat-bridge/.venv/bin/python $HOME/wechat-bridge/ilink.py watchdog 2>&1) || true
   case "$OUT" in
-    WATCHDOG_OK*|"") ;;
+    WATCHDOG_OK*|WATCHDOG_RECOVERED*|WATCHDOG_DISABLED*|"") ;;
+    *token_expired*|*TOKEN_EXPIRED*) wake "login_expired" "{\"action\":\"rescan QR in main chat\"}"; exit 0 ;;
     *) wake "bridge_unhealthy" "{\"detail\":\"watchdog reported a problem\"}"; exit 0 ;;
   esac
 fi

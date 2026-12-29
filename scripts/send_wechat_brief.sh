@@ -5,6 +5,7 @@
 #        send_wechat_brief.sh --flush   (deliver queued pushes, fresh token)
 set -uo pipefail
 QUEUE=$HOME/hooks/state/wechat-push-queue.jsonl
+exec 9>"$HOME/hooks/state/wechat-push-queue.lock"; flock 9
 mkdir -p "$(dirname "$QUEUE")"
 OWNER=$(python3 -c "import json;print(json.load(open('/home/hatch/wechat-data/owner.json'))['owner_ids'][0])")
 send_one() { # key, text-file
@@ -35,7 +36,7 @@ for r in rows:
         print('FLUSHED',r['key'])
     else:
         left.append(r); print('STILL_QUEUED',r['key'])
-open(q,'w').write(''.join(json.dumps(r,ensure_ascii=False)+'\n' for r in left))
+import os as _o; _t=q+'.tmp'; open(_t,'w').write(''.join(json.dumps(r,ensure_ascii=False)+'\n' for r in left)); _o.replace(_t,q)
 PY
   exit 0
 fi
@@ -48,7 +49,7 @@ if ! grep -q '⚠️' "$TMP"; then
   USED=$(python3 - <<'PYEOF'
 import json,os
 try:
-    since=os.path.getmtime('/home/hatch/wechat-data/contacts.json')
+    since=os.path.getmtime('/home/hatch/hooks/state/wechat-last-inbound') if os.path.exists('/home/hatch/hooks/state/wechat-last-inbound') else 0
     n=sum(1 for l in open('/home/hatch/wechat-data/send_audit.jsonl')
           if (r:=json.loads(l)).get('result')=='ok' and r.get('ts',0)>=since)
     print(n)
@@ -63,8 +64,10 @@ rows=[]
 try: rows=[json.loads(l) for l in open(q) if l.strip()]
 except FileNotFoundError: pass
 if not any(r['key']==key for r in rows):
+    rows=[r for r in rows if (datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8)))-datetime.datetime.fromisoformat(r['ts'])).total_seconds()<=86400][-19:]
+    rows=[r for r in rows if (datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8)))-datetime.datetime.fromisoformat(r['ts'])).total_seconds()<=86400][-19:]
     rows.append({'ts':datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8))).isoformat(),'key':key,'text':open(tf).read()})
-    open(q,'w').write(''.join(json.dumps(r,ensure_ascii=False)+'\n' for r in rows))
+    import os as _o; _t=q+'.tmp'; open(_t,'w').write(''.join(json.dumps(r,ensure_ascii=False)+'\n' for r in rows)); _o.replace(_t,q)
 print('QUEUED_QUOTA',key)
 PYEOF
     rm -f "$TMP"; exit 0
@@ -80,9 +83,10 @@ rows=[]
 try: rows=[json.loads(l) for l in open(q) if l.strip()]
 except FileNotFoundError: pass
 if not any(r['key']==key for r in rows):
+    rows=[r for r in rows if (datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8)))-datetime.datetime.fromisoformat(r['ts'])).total_seconds()<=86400][-19:]
     rows.append({'ts':datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8))).isoformat(),
                  'key':key,'text':open(tf).read()})
-    open(q,'w').write(''.join(json.dumps(r,ensure_ascii=False)+'\n' for r in rows))
+    import os as _o; _t=q+'.tmp'; open(_t,'w').write(''.join(json.dumps(r,ensure_ascii=False)+'\n' for r in rows)); _o.replace(_t,q)
 print('QUEUED',key)
 PY
 fi
