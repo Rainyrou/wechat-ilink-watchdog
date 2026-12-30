@@ -15,6 +15,16 @@ if [ $((NOW-LAST)) -ge 900 ]; then
     *) wake "bridge_unhealthy" "{\"detail\":\"watchdog reported a problem\"}"; exit 0 ;;
   esac
 fi
+# daemon heartbeat stale > 180s: alert (keep-alive should heal in ~5s;
+# stale this long means keep-alive itself is broken)
+HB=$HOME/wechat-state/ilink-daemon-heartbeat
+if [ -f "$HB" ]; then
+  HB_AGE=$((NOW - $(stat -c %Y "$HB")))
+  if [ "$HB_AGE" -gt 180 ]; then
+    wake "bridge_unhealthy" "{\"detail\":\"daemon heartbeat stale ${HB_AGE}s\"}"
+    exit 0
+  fi
+fi
 # pending unclaimed > 120s
 if [ -f "$HOME/wechat-state/ilink-pending.json" ]; then
   AGE=$((NOW - $(stat -c %Y "$HOME/wechat-state/ilink-pending.json")))
